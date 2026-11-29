@@ -8,9 +8,10 @@ Supports two tasks via `--task`:
      - Saves to: data/recovered_dates.csv (columns: url, recovered_date)
 
   2. `--task sources`:
-     - Stratifies across all canonical IPO phases and target companies (OpenAI, Anthropic, SpaceX).
+     - If `--company all` (default): Stratifies across all canonical IPO phases and target companies (OpenAI, Anthropic, SpaceX).
+     - If `--company <Name>` (e.g. SpaceX): Selects all available articles for that company (up to --limit).
      - Resolves attribution bias by strictly separating target-company sources from Third Party companies (e.g., Microsoft, Google, Nvidia).
-     - Saves to: data/validation_sourcing_refined.csv (columns: url, specific_sources)
+     - Saves to: data/validation_sourcing_refined.csv (or data/validation_sourcing_refined_<company>.csv)
 
 Features:
   - Batching: 10 articles per Gemini API request.
@@ -22,6 +23,7 @@ Usage:
     export GEMINI_API_KEY="your-key"
     python src/15_extract_dates.py --task dates
     python src/15_extract_dates.py --task sources --sample-size 300
+    python src/15_extract_dates.py --task sources --company SpaceX --limit 100
     python src/15_extract_dates.py --task sources --limit 20
 """
 from __future__ import annotations
@@ -284,13 +286,15 @@ def prepare_dates_dataset() -> pd.DataFrame:
 # Data loading for Task 2: Sources (Stratified across IPO phases & companies)
 # ---------------------------------------------------------------------------
 
-def prepare_stratified_sources_dataset(sample_size: int = 300) -> pd.DataFrame:
+def prepare_stratified_sources_dataset(sample_size: int = 300, company: str = "all") -> pd.DataFrame:
     """
-    Create a stratified sample of articles across all canonical IPO phases and all
-    three target companies (OpenAI, Anthropic, SpaceX).
-    Merges data/articles_with_phases.csv with data/scraped_articles_full.csv to obtain article_text.
+    Prepare dataset for Task 'sources'.
+    If company != 'all', filters for that company (is_openai, is_anthropic, is_spacex)
+    and returns all available articles for that company.
+    If company == 'all', creates a stratified sample across all canonical IPO phases
+    and target companies (OpenAI, Anthropic, SpaceX).
     """
-    print(f"Loading datasets for Task 'sources' (Target Sample Size: {sample_size:,})...")
+    print(f"Loading datasets for Task 'sources' (Company: {company})...")
     if not PHASES_CSV.exists():
         raise FileNotFoundError(f"Missing canonical phases dataset: {PHASES_CSV}. Run src/18_assign_ipo_phase.py first.")
     if not SCRAPED_CSV.exists():
@@ -306,6 +310,23 @@ def prepare_stratified_sources_dataset(sample_size: int = 300) -> pd.DataFrame:
         & merged["final_date"].notna()
     ].copy()
 
+    company_flags = {
+        "OpenAI": "is_openai",
+        "Anthropic": "is_anthropic",
+        "SpaceX": "is_spacex",
+    }
+
+    # If a specific company is selected, take all available articles for that company
+    if company != "all":
+        flag_col = company_flags.get(company)
+        if not flag_col or flag_col not in merged.columns:
+            raise ValueError(f"Unknown company: {company}")
+        comp_df = merged[merged[flag_col]].copy().reset_index(drop=True)
+        print(f"  Selected all {len(comp_df):,} available articles for {company}.")
+        return comp_df
+
+    # Otherwise, perform balanced stratified sampling across all companies and phases
+    print(f"  Target Stratified Sample Size: {sample_size:,}")
     company_strata_defs = [
         ("OpenAI", "is_openai", "phase_openai"),
         ("Anthropic", "is_anthropic", "phase_anthropic"),
@@ -352,9 +373,15 @@ def prepare_stratified_sources_dataset(sample_size: int = 300) -> pd.DataFrame:
 # Unified batch processing pipeline
 # ---------------------------------------------------------------------------
 
-def run_extraction_pipeline(task: str, api_key: str, sample_size: int = 300, limit: int | None = None) -> None:
+def run_extraction_pipeline(
+    task: str,
+    api_key: str,
+    company: str = "all",
+    sample_size: int = 300,
+    limit: int | None = None,
+) -> None:
     print("=" * 75)
-    print(f"GEMINI BATCH EXTRACTION — TASK: {task.upper()}")
+    print(f"GEMINI BATCH EXTRACTION — TASK: {task.upper()} (Company: {company})")
     print("=" * 75)
 
     client = genai.Client(api_key=api_key)
@@ -367,9 +394,12 @@ def run_extraction_pipeline(task: str, api_key: str, sample_size: int = 300, lim
         df_target = prepare_dates_dataset()
         prompt_template = PROMPT_DATES
     elif task == "sources":
-        target_csv = OUT_SOURCES_CSV
+        if company != "all":
+            target_csv = PROJECT_ROOT / "data" / f"validation_sourcing_refined_{company.lower()}.csv"
+        else:
+            target_csv = OUT_SOURCES_CSV
         fieldnames = ["url", "specific_sources"]
-        df_target = prepare_stratified_sources_dataset(sample_size=sample_size)
+        df_target = prepare_stratified_sources_dataset(sample_size=sample_size, company=company)
         prompt_template = PROMPT_SOURCES_REFINED
     else:
         raise ValueError(f"Unknown task: {task}")
@@ -530,10 +560,17 @@ def main() -> None:
         help="Task to run: 'dates' to recover missing dates, or 'sources' to classify granular sources across IPO phases.",
     )
     parser.add_argument(
+        "--company", "-c",
+        type=str,
+        choices=["all", "OpenAI", "Anthropic", "SpaceX"],
+        default="all",
+        help="Target company for '--task sources': 'all' (default, stratified), or 'OpenAI', 'Anthropic', 'SpaceX'.",
+    )
+    parser.add_argument(
         "--sample-size", "-s",
         type=int,
         default=300,
-        help="Target sample size for stratified sampling across IPO phases in '--task sources' (default: 300).",
+        help="Target sample size for stratified sampling across IPO phases in '--task sources' when --company=all (default: 300).",
     )
     parser.add_argument(
         "--api-key", "-k",
@@ -559,6 +596,7 @@ def main() -> None:
     run_extraction_pipeline(
         task=args.task,
         api_key=api_key,
+        company=args.company,
         sample_size=args.sample_size,
         limit=args.limit,
     )

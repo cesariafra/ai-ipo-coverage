@@ -233,7 +233,16 @@ def compute_company_metrics(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
         # Filter independently using boolean flag and valid phase assignment
         comp_df = df[df[flag_col] & df[phase_col].notna()].copy()
-
+                # Se stiamo calcolando SpaceX, filtra solo gli articoli che hanno il labelling raffinato
+        
+        if comp_name == "SpaceX":
+            import pandas as pd
+            from pathlib import Path
+            refined_path = Path(__file__).resolve().parent.parent / "data" / "validation_sourcing_refined_spacex.csv"
+            if refined_path.exists():
+                refined_urls = set(pd.read_csv(refined_path)["url"])
+                comp_df = comp_df[comp_df["url"].isin(refined_urls)].copy()
+        
         phase_rows = []
         for phase in CANONICAL_PHASES:
             sub = comp_df[comp_df[phase_col] == phase]

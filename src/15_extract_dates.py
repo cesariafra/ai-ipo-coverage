@@ -98,7 +98,7 @@ Articles: {articles_text}
 PROMPT_SOURCES_REFINED = """\
 Analyze the following news articles about AI/tech IPOs (target companies: OpenAI, Anthropic, SpaceX).
 Classify the information sources explicitly cited or quoted in each article.
-Return a JSON array where each object has `id` and `sources` (a list of categories actually present).
+Return a JSON array where each object has a unique `id` (integer, matching the article index) and `sources` (a list of categories actually present; the list may be empty if no sources are cited).
 
 Allowed categories:
 - "Company Spokesperson": Official spokesperson, PR representative, or official press statement ONLY from OpenAI, Anthropic, or SpaceX.
@@ -107,12 +107,12 @@ Allowed categories:
 - "Third Party": Executives, spokespersons, or financial reports from OTHER companies (e.g., Google, Microsoft, Nvidia, customers, partners).
 - "Competitor": Rival AI/space companies framed in direct competition.
 - "Analyst": Financial analysts, VC investors, or academic/industry experts.
-- "Journalist": Independent investigative reporting or editorial analysis by the journalist/outlet.
+- "Journalist": Independent investigative reporting or editorial analysis by the journalist/outlet (including the author's own analysis).
 - "Anonymous": Unnamed insiders or "people familiar with the matter".
 
 Rules:
-- Do NOT label statements or earnings reports from Google or Microsoft as "Company Executive" or "Company Document"; those belong to "Third Party".
-- Only include categories explicitly supported by the text.
+- Only label a source as "Company Spokesperson", "Company Executive", or "Company Document" if it refers to OpenAI, Anthropic, or SpaceX. Statements from other companies belong to "Third Party".
+- If an article has no quotes and no author analysis, return an empty list for `sources`.
 - Return ONLY valid JSON array, no markdown formatting.
 
 Articles:
